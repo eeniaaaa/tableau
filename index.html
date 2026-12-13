@@ -1,0 +1,777 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Miro-style Interactive Board</title>
+    <style>
+        :root {
+            --miro-bg: #F4F5F7;
+            --miro-surface: #FFFFFF;
+            --miro-primary: #0052CC;
+            --miro-primary-hover: #0065FF;
+            --miro-text: #172B4D;
+            --miro-text-secondary: #5E6C84;
+            --miro-border: #DFE1E6;
+            --miro-shadow: 0 4px 12px rgba(9, 30, 66, 0.15);
+            --miro-radius: 8px;
+        }
+
+        * { box-sizing: border-box; margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; }
+        body { overflow: hidden; background: var(--miro-bg); color: var(--miro-text); }
+
+        /* Auth Modal */
+        .modal-overlay {
+            position: fixed; top: 0; left: 0; width: 100%; height: 100%;
+            background: rgba(9, 30, 66, 0.54); z-index: 9999; display: flex;
+            align-items: center; justify-content: center; backdrop-filter: blur(4px);
+        }
+        .modal-box {
+            background: var(--miro-surface); padding: 32px; border-radius: 12px; width: 400px;
+            box-shadow: 0 8px 32px rgba(9, 30, 66, 0.25); text-align: center;
+        }
+        .modal-box h2 { margin-bottom: 8px; font-size: 20px; }
+        .modal-box p { color: var(--miro-text-secondary); margin-bottom: 20px; font-size: 14px; }
+        .modal-box input {
+            width: 100%; padding: 10px 12px; margin-bottom: 16px; border: 2px solid var(--miro-border);
+            border-radius: 6px; font-size: 14px; outline: none; transition: border-color 0.2s;
+        }
+        .modal-box input:focus { border-color: var(--miro-primary); }
+        .btn-primary {
+            width: 100%; padding: 10px; background: var(--miro-primary); color: white; border: none;
+            border-radius: 6px; cursor: pointer; font-size: 14px; font-weight: 600; transition: background 0.2s;
+        }
+        .btn-primary:hover { background: var(--miro-primary-hover); }
+
+        /* Top Bar */
+        #top-bar {
+            position: fixed; top: 16px; left: 50%; transform: translateX(-50%); z-index: 1000;
+            background: var(--miro-surface); padding: 8px 16px; border-radius: 24px;
+            box-shadow: var(--miro-shadow); display: flex; gap: 16px; align-items: center;
+        }
+        .doc-title { font-weight: 600; font-size: 14px; padding: 0 8px; border-right: 1px solid var(--miro-border); }
+        .top-btn {
+            padding: 6px 12px; border: none; background: transparent; color: var(--miro-text);
+            border-radius: 4px; cursor: pointer; font-size: 13px; font-weight: 500; display: flex; align-items: center; gap: 6px;
+        }
+        .top-btn:hover { background: var(--miro-bg); }
+        .btn-share {
+            background: var(--miro-primary); color: white; padding: 6px 16px; border-radius: 4px;
+        }
+        .btn-share:hover { background: var(--miro-primary-hover); color: white; }
+
+        /* Left Toolbar */
+        #toolbar {
+            position: fixed; top: 50%; left: 16px; transform: translateY(-50%); z-index: 1000;
+            background: var(--miro-surface); padding: 8px; border-radius: 12px;
+            box-shadow: var(--miro-shadow); display: flex; flex-direction: column; gap: 4px;
+        }
+        .tool-btn {
+            width: 40px; height: 40px; border: none; background: transparent; border-radius: 8px;
+            cursor: pointer; font-size: 18px; display: flex; align-items: center; justify-content: center;
+            color: var(--miro-text-secondary); transition: all 0.2s; position: relative;
+        }
+        .tool-btn:hover { background: var(--miro-bg); color: var(--miro-text); }
+        .tool-btn.active { background: #DEEBFF; color: var(--miro-primary); }
+        .tool-btn[title]:hover::after {
+            content: attr(title); position: absolute; left: 50px; background: #172B4D; color: white;
+            padding: 4px 8px; border-radius: 4px; font-size: 12px; white-space: nowrap; z-index: 10;
+        }
+
+        /* Drawing Sub-toolbar */
+        #draw-tools {
+            position: fixed; top: 50%; left: 70px; transform: translateY(-50%); z-index: 1000;
+            background: var(--miro-surface); padding: 12px; border-radius: 12px;
+            box-shadow: var(--miro-shadow); display: none; flex-direction: column; gap: 12px;
+        }
+        .color-picker { display: flex; gap: 6px; }
+        .color-dot {
+            width: 24px; height: 24px; border-radius: 50%; cursor: pointer; border: 2px solid transparent;
+        }
+        .color-dot.active { border-color: var(--miro-text); transform: scale(1.1); }
+        .size-slider { width: 100px; accent-color: var(--miro-primary); }
+        .shape-select { padding: 4px; border-radius: 4px; border: 1px solid var(--miro-border); font-size: 12px; }
+
+        /* Viewport & Canvas */
+        #viewport {
+            width: 100vw; height: 100vh; overflow: hidden; cursor: grab; position: relative;
+        }
+        #viewport.panning { cursor: grabbing; }
+        #viewport.drawing-mode { cursor: crosshair; }
+        #canvas {
+            position: absolute; top: 0; left: 0; transform-origin: 0 0;
+            width: 10000px; height: 10000px; background: var(--miro-surface);
+        }
+        #canvas.bg-grid {
+            background-image: radial-gradient(#CBD0D9 1px, transparent 1px);
+            background-size: 24px 24px;
+        }
+        #canvas.bg-dots {
+            background-image: radial-gradient(#DFE1E6 1.5px, transparent 1.5px);
+            background-size: 32px 32px;
+        }
+
+        #draw-canvas {
+            position: absolute; top: 0; left: 0; width: 10000px; height: 10000px;
+            pointer-events: none; z-index: 1;
+        }
+        #viewport.drawing-mode #draw-canvas { pointer-events: auto; }
+
+        /* Board Elements */
+        .board-element {
+            position: absolute; border: 2px solid transparent; background: var(--miro-surface);
+            padding: 12px; border-radius: 8px; box-shadow: 0 2px 8px rgba(9, 30, 66, 0.08);
+            cursor: grab; min-width: 120px; min-height: 60px; transition: box-shadow 0.2s, border-color 0.2s;
+            z-index: 10;
+        }
+        .board-element:hover { border-color: var(--miro-primary); box-shadow: 0 4px 12px rgba(9, 30, 66, 0.15); }
+        .board-element.dragging { cursor: grabbing; box-shadow: 0 8px 24px rgba(9, 30, 66, 0.2); z-index: 100; }
+        
+        .element-controls {
+            position: absolute; top: -36px; right: 0; display: none; gap: 6px;
+            background: var(--miro-surface); padding: 4px; border-radius: 6px; box-shadow: var(--miro-shadow);
+        }
+        .board-element:hover .element-controls { display: flex; }
+        .ctrl-btn {
+            width: 28px; height: 28px; border-radius: 4px; border: none; background: transparent;
+            color: var(--miro-text-secondary); cursor: pointer; font-size: 14px; display: flex; 
+            align-items: center; justify-content: center; transition: all 0.2s;
+        }
+        .ctrl-btn:hover { background: var(--miro-bg); color: var(--miro-text); }
+        .ctrl-btn.delete:hover { background: #FFEBE6; color: #DE350B; }
+
+        /* Text Element */
+        .text-element { outline: none; font-size: 16px; line-height: 1.5; min-width: 100px; }
+        .text-toolbar {
+            position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%);
+            background: var(--miro-surface); padding: 8px 12px; border-radius: 8px; 
+            box-shadow: var(--miro-shadow); display: none; gap: 8px; z-index: 1001; align-items: center;
+        }
+        .text-toolbar button, .text-toolbar select, .text-toolbar input {
+            padding: 6px 10px; border: 1px solid var(--miro-border); background: var(--miro-surface);
+            border-radius: 4px; cursor: pointer; font-size: 13px; color: var(--miro-text);
+        }
+        .text-toolbar button:hover { background: var(--miro-bg); }
+
+        /* Media Elements */
+        .media-element img, .media-element video { max-width: 320px; border-radius: 4px; display: block; pointer-events: none; }
+        .media-element audio { width: 280px; pointer-events: auto; }
+
+        /* Wheel & Dice & Poll & Mind */
+        .wheel-container { text-align: center; position: relative; width: 260px; }
+        .wheel-canvas { border-radius: 50%; box-shadow: 0 4px 12px rgba(0,0,0,0.1); transition: transform 4s cubic-bezier(0.17, 0.67, 0.12, 0.99); }
+        .wheel-pointer {
+            position: absolute; top: -5px; left: 50%; transform: translateX(-50%);
+            width: 0; height: 0; border-left: 12px solid transparent; border-right: 12px solid transparent;
+            border-top: 20px solid #DE350B; z-index: 10;
+        }
+        
+        .dice-scene { width: 100px; height: 100px; perspective: 400px; margin: 10px auto; }
+        .dice { width: 100px; height: 100px; position: relative; transform-style: preserve-3d; transition: transform 1s ease-out; }
+        .face {
+            position: absolute; width: 100px; height: 100px; border: 1px solid var(--miro-border);
+            background: var(--miro-surface); border-radius: 12px; display: flex; align-items: center; 
+            justify-content: center; font-size: 14px; font-weight: 600; text-align: center; padding: 8px;
+            cursor: text; box-shadow: inset 0 0 10px rgba(0,0,0,0.05);
+        }
+        .face:focus { outline: 2px solid var(--miro-primary); }
+        .face:nth-child(1) { transform: rotateY(0deg) translateZ(50px); }
+        .face:nth-child(2) { transform: rotateY(90deg) translateZ(50px); }
+        .face:nth-child(3) { transform: rotateY(180deg) translateZ(50px); }
+        .face:nth-child(4) { transform: rotateY(-90deg) translateZ(50px); }
+        .face:nth-child(5) { transform: rotateX(90deg) translateZ(50px); }
+        .face:nth-child(6) { transform: rotateX(-90deg) translateZ(50px); }
+
+        .mind-node {
+            background: #DEEBFF; border: 2px solid var(--miro-primary); border-radius: 16px;
+            padding: 12px 24px; min-width: 140px; text-align: center; cursor: grab; font-weight: 500;
+        }
+        .mind-node:focus { outline: none; background: #B3D4FF; }
+        #svg-lines { position: absolute; top: 0; left: 0; width: 100%; height: 100%; pointer-events: none; z-index: 0; }
+
+        .poll-container { min-width: 280px; }
+        .poll-question { font-weight: 600; margin-bottom: 12px; font-size: 15px; outline: none; }
+        .poll-option {
+            padding: 10px; margin: 6px 0; background: var(--miro-bg); border-radius: 6px;
+            display: flex; align-items: center; gap: 10px; cursor: pointer; transition: background 0.2s;
+        }
+        .poll-option:hover { background: #EBECF0; }
+        .poll-option.correct { background: #E3FCEF; border: 1px solid #006644; }
+        .poll-option.wrong { background: #FFEBE6; border: 1px solid #DE350B; }
+
+        /* Share Modal Specifics */
+        .share-link-box {
+            display: flex; gap: 8px; margin: 16px 0;
+        }
+        .share-link-box input {
+            flex: 1; margin-bottom: 0; background: var(--miro-bg); border: 1px solid var(--miro-border);
+        }
+        .invite-section { margin-top: 20px; text-align: left; }
+        .invite-section label { font-size: 12px; font-weight: 600; color: var(--miro-text-secondary); text-transform: uppercase; letter-spacing: 0.5px; }
+
+        /* Mascot */
+        #mascot {
+            position: fixed; bottom: 24px; right: 24px; width: 100px; z-index: 2000;
+            animation: float 3s ease-in-out infinite; cursor: pointer; filter: drop-shadow(0 8px 16px rgba(0,0,0,0.15));
+            transition: transform 0.2s;
+        }
+        #mascot:hover { transform: scale(1.1) rotate(5deg); }
+        @keyframes float {
+            0%, 100% { transform: translateY(0); }
+            50% { transform: translateY(-12px); }
+        }
+        .mascot-bubble {
+            position: fixed; bottom: 130px; right: 32px; background: var(--miro-surface); padding: 12px 16px;
+            border-radius: 12px; border-bottom-right-radius: 2px; box-shadow: var(--miro-shadow);
+            display: none; font-size: 14px; max-width: 220px; z-index: 2000; line-height: 1.4;
+        }
+
+        .hidden-input { display: none; }
+    </style>
+</head>
+<body>
+
+    <!-- Auth Modal -->
+    <div id="auth-modal" class="modal-overlay">
+        <div class="modal-box">
+            <h2>Добро пожаловать в Board</h2>
+            <p>Введите email, чтобы начать работу с доской</p>
+            <input type="email" id="email-input" placeholder="name@company.com" required>
+            <button class="btn-primary" onclick="register()">Продолжить</button>
+        </div>
+    </div>
+
+    <!-- Share Modal -->
+    <div id="share-modal" class="modal-overlay" style="display: none;">
+        <div class="modal-box" style="text-align: left;">
+            <h2>Поделиться доской</h2>
+            <p>Пригласите команду для совместной работы</p>
+            
+            <div class="invite-section">
+                <label>Ссылка для приглашения</label>
+                <div class="share-link-box">
+                    <input type="text" id="share-link" readonly value="https://board.app/j/8f7a9b2c">
+                    <button class="btn-primary" style="width: auto; padding: 8px 16px;" onclick="copyLink()">Копировать</button>
+                </div>
+            </div>
+
+            <div class="invite-section">
+                <label>Пригласить по email</label>
+                <div style="display: flex; gap: 8px; margin-top: 8px;">
+                    <input type="email" placeholder="colleague@company.com" style="margin: 0; flex: 1;">
+                    <button class="btn-primary" style="width: auto; padding: 8px 16px;" onclick="alert('Приглашение отправлено!')">Отправить</button>
+                </div>
+            </div>
+
+            <button class="top-btn" style="margin-top: 24px; width: 100%; justify-content: center;" onclick="document.getElementById('share-modal').style.display='none'">Закрыть</button>
+        </div>
+    </div>
+
+    <!-- Top Bar -->
+    <div id="top-bar">
+        <span class="doc-title">Моя интерактивная доска</span>
+        <button class="top-btn" onclick="document.getElementById('file-input').click()">📥 Импорт</button>
+        <button class="top-btn" onclick="exportBoard()">📤 Экспорт</button>
+        <div style="width: 1px; height: 20px; background: var(--miro-border);"></div>
+        <button class="top-btn" onclick="zoom(-0.1)">−</button>
+        <span id="zoom-level" style="font-size: 13px; min-width: 40px; text-align: center;">100%</span>
+        <button class="top-btn" onclick="zoom(0.1)">+</button>
+        <div style="width: 1px; height: 20px; background: var(--miro-border);"></div>
+        <button class="top-btn btn-share" onclick="document.getElementById('share-modal').style.display='flex'">👤 Поделиться</button>
+    </div>
+
+    <!-- Left Toolbar -->
+    <div id="toolbar">
+        <button class="tool-btn active" id="tool-select" onclick="setTool('select')" title="Выделение (V)">↖</button>
+        <button class="tool-btn" id="tool-draw" onclick="setTool('draw')" title="Рисование (D)">✏️</button>
+        <button class="tool-btn" onclick="addText()" title="Текст (T)">T</button>
+        <button class="tool-btn" onclick="document.getElementById('img-input').click()" title="Изображение">🖼️</button>
+        <button class="tool-btn" onclick="addWheel()" title="Колесо фортуны">🎡</button>
+        <button class="tool-btn" onclick="addDice()" title="Кубик">🎲</button>
+        <button class="tool-btn" onclick="addMindNode()" title="Майнд-карта">🧠</button>
+        <button class="tool-btn" onclick="addPoll()" title="Опрос">📊</button>
+    </div>
+
+    <!-- Drawing Sub-toolbar -->
+    <div id="draw-tools">
+        <div class="color-picker">
+            <div class="color-dot active" style="background: #172B4D;" onclick="setBrushColor('#172B4D', this)"></div>
+            <div class="color-dot" style="background: #DE350B;" onclick="setBrushColor('#DE350B', this)"></div>
+            <div class="color-dot" style="background: #006644;" onclick="setBrushColor('#006644', this)"></div>
+            <div class="color-dot" style="background: #0052CC;" onclick="setBrushColor('#0052CC', this)"></div>
+            <div class="color-dot" style="background: #FF991F;" onclick="setBrushColor('#FF991F', this)"></div>
+        </div>
+        <input type="range" class="size-slider" min="2" max="20" value="4" oninput="setBrushSize(this.value)">
+        <select class="shape-select" onchange="setBrushShape(this.value)">
+            <option value="round">Круглая кисть</option>
+            <option value="square">Квадратная кисть</option>
+        </select>
+    </div>
+
+    <!-- Hidden Inputs -->
+    <input type="file" id="img-input" class="hidden-input" accept="image/*" onchange="addMedia(this, 'image')">
+    <input type="file" id="vid-input" class="hidden-input" accept="video/*" onchange="addMedia(this, 'video')">
+    <input type="file" id="aud-input" class="hidden-input" accept="audio/*" onchange="addMedia(this, 'audio')">
+    <input type="file" id="file-input" class="hidden-input" accept=".json" onchange="importBoard(this)">
+
+    <!-- Text Toolbar -->
+    <div class="text-toolbar" id="text-toolbar">
+        <select onchange="formatText('fontName', this.value)">
+            <option value="Arial">Arial</option>
+            <option value="Georgia">Georgia</option>
+            <option value="Courier New">Courier</option>
+        </select>
+        <input type="number" value="16" min="8" max="72" style="width: 50px;" onchange="formatText('fontSize', this.value + 'px')">
+        <button onclick="formatText('bold')"><b>B</b></button>
+        <button onclick="formatText('italic')"><i>I</i></button>
+        <button onclick="formatText('foreColor', '#DE350B')" style="color: #DE350B; font-weight: bold;">A</button>
+    </div>
+
+    <!-- Viewport & Canvas -->
+    <div id="viewport">
+        <div id="canvas" class="bg-dots">
+            <canvas id="draw-canvas" width="10000" height="10000"></canvas>
+            <svg id="svg-lines"></svg>
+        </div>
+    </div>
+
+    <!-- Mascot -->
+    <div class="mascot-bubble" id="mascot-bubble">Привет! Я Багет! 🥖 Теперь я умею рисовать и сохранять доску!</div>
+    <img id="mascot" src="https://raw.githubusercontent.com/eeniaaaa/eeniaaaa/3756f4ea4ee06736ac65ed4312d3f9d0dbd55f5a/baguette.webp" alt="Mascot" onclick="mascotSpeak()">
+
+    <script>
+        // --- State & Config ---
+        let scale = 1;
+        let panning = false;
+        let pointX = 0, pointY = 0;
+        let startX = 0, startY = 0;
+        let currentTool = 'select';
+        
+        // Drawing State
+        let isDrawing = false;
+        let brushColor = '#172B4D';
+        let brushSize = 4;
+        let brushShape = 'round';
+        let lastX = 0, lastY = 0;
+        const drawCanvas = document.getElementById('draw-canvas');
+        const ctx = drawCanvas.getContext('2d');
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+
+        const viewport = document.getElementById('viewport');
+        const canvas = document.getElementById('canvas');
+
+        // --- Auth ---
+        function register() {
+            const email = document.getElementById('email-input').value;
+            if (email && email.includes('@')) {
+                localStorage.setItem('board_user', email);
+                document.getElementById('auth-modal').style.display = 'none';
+                setTimeout(() => mascotSpeak("Добро пожаловать! Доска готова к работе. 🎨"), 500);
+            } else {
+                alert('Введите корректный email');
+            }
+        }
+        if (localStorage.getItem('board_user')) {
+            document.getElementById('auth-modal').style.display = 'none';
+        }
+
+        // --- Navigation ---
+        function updateTransform() {
+            canvas.style.transform = `translate(${pointX}px, ${pointY}px) scale(${scale})`;
+            document.getElementById('zoom-level').textContent = Math.round(scale * 100) + '%';
+        }
+
+        viewport.addEventListener('wheel', (e) => {
+            if (currentTool === 'draw') return; // Disable zoom while drawing
+            e.preventDefault();
+            const xs = (e.clientX - pointX) / scale;
+            const ys = (e.clientY - pointY) / scale;
+            const delta = -e.deltaY;
+            (delta > 0) ? (scale *= 1.1) : (scale /= 1.1);
+            scale = Math.min(Math.max(0.2, scale), 3);
+            pointX = e.clientX - xs * scale;
+            pointY = e.clientY - ys * scale;
+            updateTransform();
+        });
+
+        viewport.addEventListener('mousedown', (e) => {
+            if (currentTool === 'select' && (e.target === viewport || e.target === canvas || e.target.id === 'svg-lines')) {
+                panning = true;
+                startX = e.clientX - pointX;
+                startY = e.clientY - pointY;
+                viewport.classList.add('panning');
+            }
+        });
+
+        window.addEventListener('mousemove', (e) => {
+            if (panning) {
+                pointX = e.clientX - startX;
+                pointY = e.clientY - startY;
+                updateTransform();
+            }
+        });
+
+        window.addEventListener('mouseup', () => {
+            panning = false;
+            viewport.classList.remove('panning');
+        });
+
+        function zoom(delta) {
+            scale = Math.min(Math.max(0.2, scale + delta), 3);
+            updateTransform();
+        }
+
+        // --- Tools ---
+        function setTool(tool) {
+            currentTool = tool;
+            document.querySelectorAll('.tool-btn').forEach(b => b.classList.remove('active'));
+            document.getElementById(`tool-${tool}`).classList.add('active');
+            
+            if (tool === 'draw') {
+                viewport.classList.add('drawing-mode');
+                document.getElementById('draw-tools').style.display = 'flex';
+            } else {
+                viewport.classList.remove('drawing-mode');
+                document.getElementById('draw-tools').style.display = 'none';
+            }
+        }
+
+        function setBrushColor(color, el) {
+            brushColor = color;
+            document.querySelectorAll('.color-dot').forEach(d => d.classList.remove('active'));
+            el.classList.add('active');
+        }
+        function setBrushSize(size) { brushSize = size; }
+        function setBrushShape(shape) { 
+            brushShape = shape; 
+            ctx.lineCap = shape === 'round' ? 'round' : 'square';
+            ctx.lineJoin = shape === 'round' ? 'round' : 'miter';
+        }
+
+        // --- Drawing Logic ---
+        drawCanvas.addEventListener('mousedown', (e) => {
+            if (currentTool !== 'draw') return;
+            isDrawing = true;
+            const rect = drawCanvas.getBoundingClientRect();
+            lastX = (e.clientX - rect.left) / scale;
+            lastY = (e.clientY - rect.top) / scale;
+        });
+
+        drawCanvas.addEventListener('mousemove', (e) => {
+            if (!isDrawing || currentTool !== 'draw') return;
+            const rect = drawCanvas.getBoundingClientRect();
+            const x = (e.clientX - rect.left) / scale;
+            const y = (e.clientY - rect.top) / scale;
+
+            ctx.beginPath();
+            ctx.moveTo(lastX, lastY);
+            ctx.lineTo(x, y);
+            ctx.strokeStyle = brushColor;
+            ctx.lineWidth = brushSize / scale; // Keep line width consistent regardless of zoom
+            ctx.stroke();
+
+            lastX = x;
+            lastY = y;
+        });
+
+        drawCanvas.addEventListener('mouseup', () => { isDrawing = false; });
+        drawCanvas.addEventListener('mouseleave', () => { isDrawing = false; });
+
+        // --- Element Creation ---
+        function createElement(type, extraClass = '') {
+            const div = document.createElement('div');
+            div.className = `board-element ${extraClass}`;
+            div.style.left = `${(viewport.clientWidth / 2 - pointX) / scale}px`;
+            div.style.top = `${(viewport.clientHeight / 2 - pointY) / scale}px`;
+            
+            const controls = document.createElement('div');
+            controls.className = 'element-controls';
+            const delBtn = document.createElement('button');
+            delBtn.className = 'ctrl-btn delete';
+            delBtn.innerHTML = '🗑';
+            delBtn.title = 'Удалить';
+            delBtn.onclick = () => { div.remove(); updateMindLines(); };
+            controls.appendChild(delBtn);
+            div.appendChild(controls);
+            
+            canvas.appendChild(div);
+            makeDraggable(div);
+            return div;
+        }
+
+        function makeDraggable(el) {
+            let isDragging = false, startElX, startElY, startMouseX, startMouseY;
+            el.addEventListener('mousedown', (e) => {
+                if (currentTool !== 'select') return;
+                if (e.target.isContentEditable || e.target.tagName === 'INPUT' || e.target.tagName === 'BUTTON' || e.target.closest('.element-controls')) return;
+                isDragging = true;
+                el.classList.add('dragging');
+                startMouseX = e.clientX;
+                startMouseY = e.clientY;
+                startElX = el.offsetLeft;
+                startElY = el.offsetTop;
+                e.stopPropagation();
+            });
+
+            window.addEventListener('mousemove', (e) => {
+                if (!isDragging) return;
+                const dx = (e.clientX - startMouseX) / scale;
+                const dy = (e.clientY - startMouseY) / scale;
+                el.style.left = `${startElX + dx}px`;
+                el.style.top = `${startElY + dy}px`;
+                if (el.classList.contains('mind-node')) updateMindLines();
+            });
+
+            window.addEventListener('mouseup', () => {
+                isDragging = false;
+                el.classList.remove('dragging');
+            });
+        }
+
+        // --- Specific Elements ---
+        function addText() {
+            const el = createElement('text', 'text-element');
+            const content = document.createElement('div');
+            content.contentEditable = true;
+            content.className = 'text-element';
+            content.innerHTML = 'Введите текст...';
+            content.addEventListener('focus', () => document.getElementById('text-toolbar').style.display = 'flex');
+            content.addEventListener('blur', () => setTimeout(() => {
+                if (document.activeElement.closest('.text-toolbar') === null) document.getElementById('text-toolbar').style.display = 'none';
+            }, 200));
+            el.insertBefore(content, el.firstChild);
+        }
+
+        function formatText(command, value = null) { document.execCommand(command, false, value); }
+
+        function addMedia(input, type) {
+            const file = input.files[0];
+            if (!file) return;
+            const url = URL.createObjectURL(file);
+            const el = createElement('media', 'media-element');
+            if (type === 'image') {
+                const img = document.createElement('img'); img.src = url; el.insertBefore(img, el.firstChild);
+            } else if (type === 'video') {
+                const vid = document.createElement('video'); vid.src = url; vid.controls = true; el.insertBefore(vid, el.firstChild);
+            } else if (type === 'audio') {
+                const aud = document.createElement('audio'); aud.src = url; aud.controls = true; el.insertBefore(aud, el.firstChild);
+            }
+            input.value = '';
+        }
+
+        function addWheel() {
+            const el = createElement('wheel', 'wheel-container');
+            const pointer = document.createElement('div'); pointer.className = 'wheel-pointer';
+            const cWheel = document.createElement('canvas'); cWheel.className = 'wheel-canvas'; cWheel.width = 250; cWheel.height = 250;
+            const spinBtn = document.createElement('button'); spinBtn.className = 'btn-primary'; spinBtn.textContent = 'Крутить!'; spinBtn.style.marginTop = '12px';
+            
+            let segments = ['Идея 1', 'Идея 2', 'Идея 3', 'Идея 4'];
+            let currentRotation = 0;
+            
+            function drawWheel() {
+                const ctxW = cWheel.getContext('2d');
+                const step = (2 * Math.PI) / segments.length;
+                const colors = ['#FF991F', '#0052CC', '#006644', '#6554C0', '#DE350B'];
+                ctxW.clearRect(0, 0, 250, 250);
+                segments.forEach((seg, i) => {
+                    ctxW.beginPath(); ctxW.moveTo(125, 125); ctxW.arc(125, 125, 120, i * step, (i + 1) * step);
+                    ctxW.fillStyle = colors[i % colors.length]; ctxW.fill(); ctxW.stroke();
+                    ctxW.save(); ctxW.translate(125, 125); ctxW.rotate(i * step + step / 2);
+                    ctxW.textAlign = 'right'; ctxW.fillStyle = '#fff'; ctxW.font = 'bold 14px Arial';
+                    ctxW.fillText(seg, 110, 5); ctxW.restore();
+                });
+            }
+            drawWheel();
+            
+            const editBtn = document.createElement('button'); editBtn.className = 'ctrl-btn'; editBtn.innerHTML = '⚙️';
+            editBtn.style.position = 'absolute'; editBtn.style.top = '-36px'; editBtn.style.right = '30px';
+            editBtn.onclick = () => {
+                const newSeg = prompt('Варианты через запятую:', segments.join(','));
+                if (newSeg) { segments = newSeg.split(',').map(s => s.trim()).filter(s => s); drawWheel(); }
+            };
+            el.querySelector('.element-controls').appendChild(editBtn);
+            el.appendChild(pointer); el.appendChild(cWheel); el.appendChild(spinBtn);
+            spinBtn.onclick = () => { currentRotation += 1000 + Math.random() * 1000; cWheel.style.transform = `rotate(${currentRotation}deg)`; };
+        }
+
+        function addDice() {
+            const el = createElement('dice', 'dice-scene');
+            const scene = document.createElement('div'); scene.className = 'dice';
+            ['1', '2', '3', '4', '5', '6'].forEach(val => {
+                const face = document.createElement('div'); face.className = 'face'; face.contentEditable = true; face.textContent = val;
+                scene.appendChild(face);
+            });
+            const rollBtn = document.createElement('button'); rollBtn.className = 'btn-primary'; rollBtn.textContent = 'Бросить'; rollBtn.style.marginTop = '20px';
+            el.appendChild(scene); el.appendChild(rollBtn);
+            rollBtn.onclick = () => { scene.style.transform = `rotateX(${Math.random()*720}deg) rotateY(${Math.random()*720}deg)`; };
+        }
+
+        const mindNodes = [];
+        function addMindNode() {
+            const el = createElement('mind', 'mind-node');
+            const content = document.createElement('div'); content.contentEditable = true; content.textContent = 'Новый узел'; content.style.outline = 'none';
+            el.insertBefore(content, el.firstChild);
+            mindNodes.push(el);
+            if (mindNodes.length > 1) setTimeout(() => drawLine(mindNodes[mindNodes.length - 2], el), 100);
+        }
+
+        function updateMindLines() {
+            document.getElementById('svg-lines').innerHTML = '';
+            for (let i = 0; i < mindNodes.length - 1; i++) drawLine(mindNodes[i], mindNodes[i + 1]);
+        }
+
+        function drawLine(el1, el2) {
+            const svg = document.getElementById('svg-lines');
+            const r1 = el1.getBoundingClientRect(), r2 = el2.getBoundingClientRect(), cRect = canvas.getBoundingClientRect();
+            const x1 = (r1.left + r1.width/2 - cRect.left)/scale, y1 = (r1.top + r1.height/2 - cRect.top)/scale;
+            const x2 = (r2.left + r2.width/2 - cRect.left)/scale, y2 = (r2.top + r2.height/2 - cRect.top)/scale;
+            const line = document.createElementNS('http://www.w3.org/2000/svg', 'line');
+            line.setAttribute('x1', x1); line.setAttribute('y1', y1); line.setAttribute('x2', x2); line.setAttribute('y2', y2);
+            line.setAttribute('stroke', '#0052CC'); line.setAttribute('stroke-width', '2'); line.setAttribute('stroke-dasharray', '4,4');
+            svg.appendChild(line);
+        }
+
+        function addPoll() {
+            const el = createElement('poll', 'poll-container');
+            const q = document.createElement('div'); q.className = 'poll-question'; q.contentEditable = true; q.textContent = 'Ваш вопрос?';
+            const optsDiv = document.createElement('div'); optsDiv.className = 'poll-options';
+            let correctIdx = 0;
+            
+            for(let i=0; i<3; i++) {
+                const opt = document.createElement('div'); opt.className = 'poll-option';
+                const radio = document.createElement('input'); radio.type = 'radio'; radio.name = 'poll-'+Date.now(); if(i===0) radio.checked = true;
+                radio.onchange = () => correctIdx = i;
+                const text = document.createElement('span'); text.contentEditable = true; text.textContent = `Вариант ${i+1}`; text.style.flex = '1';
+                opt.appendChild(radio); opt.appendChild(text); optsDiv.appendChild(opt);
+            }
+            
+            const playBtn = document.createElement('button'); playBtn.className = 'btn-primary'; playBtn.textContent = 'Режим проверки'; playBtn.style.marginTop = '12px';
+            playBtn.onclick = () => {
+                const isPlay = playBtn.textContent === 'Режим проверки';
+                playBtn.textContent = isPlay ? 'Режим редактирования' : 'Режим проверки';
+                optsDiv.querySelectorAll('.poll-option').forEach((opt, idx) => {
+                    opt.querySelector('input').style.display = isPlay ? 'none' : 'inline';
+                    opt.querySelector('span').contentEditable = !isPlay;
+                    opt.onclick = isPlay ? () => {
+                        optsDiv.querySelectorAll('.poll-option').forEach(o => o.classList.remove('correct', 'wrong'));
+                        if(idx === correctIdx) { opt.classList.add('correct'); mascotSpeak("Верно! 🎉"); }
+                        else { opt.classList.add('wrong'); mascotSpeak("Попробуй еще раз! 🥖"); }
+                    } : null;
+                });
+            };
+            
+            el.insertBefore(q, el.firstChild); el.insertBefore(optsDiv, el.firstChild); el.insertBefore(playBtn, el.firstChild);
+        }
+
+        // --- Export / Import ---
+        function exportBoard() {
+            const elements = [];
+            document.querySelectorAll('.board-element').forEach(el => {
+                elements.push({
+                    html: el.innerHTML,
+                    className: el.className,
+                    style: { left: el.style.left, top: el.style.top, width: el.style.width, height: el.style.height }
+                });
+            });
+            
+            const boardData = {
+                elements: elements,
+                drawing: drawCanvas.toDataURL(),
+                bg: canvas.className,
+                scale: scale,
+                pointX: pointX,
+                pointY: pointY
+            };
+            
+            const blob = new Blob([JSON.stringify(boardData)], { type: 'application/json' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = `board-export-${Date.now()}.json`;
+            a.click();
+            URL.revokeObjectURL(url);
+            mascotSpeak("Доска сохранена в файл! 💾");
+        }
+
+        function importBoard(input) {
+            const file = input.files[0];
+            if (!file) return;
+            const reader = new FileReader();
+            reader.onload = (e) => {
+                try {
+                    const data = JSON.parse(e.target.result);
+                    // Clear current
+                    document.querySelectorAll('.board-element').forEach(el => el.remove());
+                    document.getElementById('svg-lines').innerHTML = '';
+                    mindNodes.length = 0;
+                    
+                    // Restore bg and view
+                    canvas.className = data.bg || 'bg-dots';
+                    scale = data.scale || 1;
+                    pointX = data.pointX || 0;
+                    pointY = data.pointY || 0;
+                    updateTransform();
+                    
+                    // Restore drawing
+                    if (data.drawing) {
+                        const img = new Image();
+                        img.onload = () => ctx.drawImage(img, 0, 0);
+                        img.src = data.drawing;
+                    }
+                    
+                    // Restore elements
+                    data.elements.forEach(ed => {
+                        const div = document.createElement('div');
+                        div.innerHTML = ed.html;
+                        div.className = ed.className;
+                        Object.assign(div.style, ed.style);
+                        canvas.appendChild(div);
+                        makeDraggable(div);
+                        if (div.classList.contains('mind-node')) mindNodes.push(div);
+                    });
+                    
+                    setTimeout(updateMindLines, 100);
+                    mascotSpeak("Доска успешно загружена! 🚀");
+                } catch (err) {
+                    alert('Ошибка чтения файла');
+                }
+            };
+            reader.readAsText(file);
+            input.value = '';
+        }
+
+        // --- Share ---
+        function copyLink() {
+            const linkInput = document.getElementById('share-link');
+            linkInput.select();
+            document.execCommand('copy');
+            mascotSpeak("Ссылка скопирована в буфер обмена! 🔗");
+        }
+
+        // --- Mascot ---
+        const phrases = [
+            "Нарисуй что-нибудь крутое! ✏️",
+            "Не забудь экспортировать доску перед уходом! 💾",
+            "Пригласи команду кнопкой 'Поделиться'! 👥",
+            "Багет поддерживает тебя! 🥖",
+            "Двойной клик по кубику изменит его грани! 🎲"
+        ];
+        function mascotSpeak(customText) {
+            const bubble = document.getElementById('mascot-bubble');
+            bubble.textContent = customText || phrases[Math.floor(Math.random() * phrases.length)];
+            bubble.style.display = 'block';
+            setTimeout(() => { bubble.style.display = 'none'; }, 3500);
+        }
+        setTimeout(() => mascotSpeak(), 2500);
+
+        // Keyboard shortcuts
+        window.addEventListener('keydown', (e) => {
+            if (e.target.isContentEditable) return;
+            if (e.key === 'v' || e.key === 'V') setTool('select');
+            if (e.key === 'd' || e.key === 'D') setTool('draw');
+            if (e.key === 't' || e.key === 'T') addText();
+        });
+    </script>
+</body>
+</html>
